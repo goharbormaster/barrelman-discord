@@ -1,76 +1,64 @@
-# HarborMaster barrelman: Discord
+# Discord Barrelman
 
 <a href="#contributors"><img src="https://img.shields.io/badge/all_contributors-0-orange.svg?style=flat-square" alt="All Contributors"></a>
 
-A [HarborMaster](https://github.com/goharbormaster/harbormaster)
-**barrelman** (alerting) plugin that delivers alerts to a Discord
-channel through an incoming webhook. Each alert becomes one Discord
-embed: title, rendered body, structured fields (event, severity,
-cluster, domain, job, action, error) and a severity-colored sidebar
-(red critical, amber warning, blue info).
+Delivers each alert to a Discord channel through an incoming webhook, rendered as one rich embed: the alert title, the rendered body, and structured fields (event, severity, cluster, domain, job, action, error) with a severity-colored sidebar — red for critical, amber for warning, blue for info.
 
-Barrelmen are standalone RPC binaries implementing `plugins.Alerter`
-from the public SDK (`pkg/plugins` in the main repository). Full
-guide: [docs/barrelmen.md](https://github.com/goharbormaster/harbormaster/blob/main/docs/barrelmen.md).
+Text is truncated to Discord's embed limits (title 256, description 4096, field value 1024, 25 fields), so a large alert never makes Discord reject the payload.
+
+## Installation via HarborMaster CLI
+
+Install this barrelman into HarborMaster from its GitHub release
+(SHA-256-verified) with one command:
+
+```bash
+harbormaster barrelman install goharbormaster/barrelman-discord
+```
+
+Requires the `barrelmen:manage` permission on the HarborMaster server.
+Afterwards the barrelman appears in the Barrelmen view — configure its
+connection and routing in Settings → Barrelmen (global scope), a domain's
+detail view, or a cluster's Barrelmen tab. Building from source is covered
+below.
 
 ## Connection fields
 
-| Field | Required | What |
-|---|---|---|
-| Discord webhook URL | yes | Channel webhook (Edit Channel → Integrations → Webhooks → Copy Webhook URL). Treated as a secret - it embeds a token. |
-| Display name | no | Message author name in Discord (default `HarborMaster`). |
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `webhookURL` | yes | — | Discord incoming webhook URL (channel settings → Integrations → Webhooks). Stored write-only — it embeds a token. |
+| `username` | no | `HarborMaster` | Display name Discord shows as the message author |
 
-## Usage
+## Setup
 
-1. In Discord: **Edit Channel → Integrations → Webhooks → New
-   Webhook → Copy Webhook URL**.
-2. In HarborMaster: **Settings → Barrelmen**, add this barrelman,
-   paste the URL and use **Send test alert**.
-3. Add rules (events/severities) and optionally a message template.
-   Domain and cluster scopes have their own editors - scopes never
-   inherit, so each scope needs its own connection.
+1. In Discord: **Edit Channel → Integrations → Webhooks → New Webhook →
+   Copy Webhook URL**.
+2. In HarborMaster, add this barrelman to a scope (Settings → Barrelmen for
+   the global scope, a domain detail, or a cluster's Barrelmen tab), paste
+   the URL, add a routing rule targeting `discord`, and use the editor's
+   **Send test alert** button to verify delivery (a non-2xx response is
+   reported as a delivery failure).
 
-## Build
+## Example rule
 
-The binary file stem is the barrelman name:
-
-```bash
-CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -o discord.hbp .
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o discord.hbp .
-CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -o discord.hbp .
+```json
+{
+  "name": "all-prod-events",
+  "events": ["job.*"],
+  "domains": ["prod"],
+  "targets": ["discord"]
+}
 ```
 
-Install it into HarborMaster by uploading it in the **Barrelmen**
-view, or from the CLI:
+## Binary
 
-```bash
-harbormaster barrelman install ./discord.hbp --name discord
-```
+Built by `cmd/tools/buildplugins` into `plugins/barrelmen/<os>/<arch>/discord.hbp` (+ this README as `discord.md`) like every plugin, or upload the binary in the Barrelmen view / `harbormaster barrelman install`.
 
-## Development
+## Notes
 
-```bash
-go test ./...
-go vet ./...
-gofmt -l .   # must print nothing
-```
-
-`go.mod` requires a released HarborMaster SDK module. When you need
-unreleased SDK changes, add a temporary `replace` to a sibling
-`harbormaster` checkout and leave it uncommitted.
-
-## Contract notes
-
-- Scopes never inherit: global, domain and cluster barrelmen each
-  carry their own connections, templates and rules. The plugin only
-  ever sees one scope's `Init` config.
-- The host renders a message template (if configured) into
-  `alert.Body` before `Notify`; titles stay as generated.
-- `Notify` failures never fail the underlying job - the host retries
-  once and logs delivery failures with rule/target context.
-- Log structured JSON to stderr in hclog shape (`@message`/`@level`).
-
-Licensed under Apache-2.0.
+- **Scopes are unique:** each scope (global/domain/cluster) configures its own webhook. Settings never inherit between scopes.
+- **Message templates:** the reserved `template` connection key (same editor) replaces the alert `body` with a Go `text/template` rendering over the alert fields (`.Title`, `.Severity`, `.Domain`, `.Labels.scope`, …) — see the [Barrelmen documentation](../../../docs/barrelmen.md#message-templates). The rest of the embed is unchanged.
+- Requests time out after 15s; the host retries a failed delivery once.
+- The webhook URL is stored write-only (redacted in API responses).
 
 ## Contributors
 
